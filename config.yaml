@@ -1,0 +1,19 @@
+# Small model, free-tier GPU friendly.
+# Swap base_model for any small open instruct model you have licence for.
+base_model: Qwen/Qwen2.5-1.5B-Instruct
+train_file: data/processed/train.jsonl
+val_file: data/processed/val.jsonl
+output_dir: outputs/qa-testcase-lora
+
+# LoRA
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+target_modules: [q_proj, k_proj, v_proj, o_proj]
+
+# Training (sized for a free Colab/Kaggle T4, 16 GB)
+epochs: 3
+learning_rate: 0.0002
+batch_size: 2
+grad_accum: 8
+max_length: 1024
