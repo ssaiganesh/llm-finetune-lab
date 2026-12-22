@@ -28,7 +28,7 @@ scripts/prepare_data.py     clean, dedupe, quality checks, train/val split
 scripts/train_lora.py       LoRA adapter on a 1-3B open model (4-bit, T4 GPU)
         |
         v
-generate on held-out prompts: base model vs adapter
+scripts/generate_comparison.py  base vs adapter on held-out prompts
         |
         v
 scripts/evaluate.py         keyword coverage + format + length scoring
@@ -56,13 +56,20 @@ python scripts/train_lora.py --config config.yaml --dry-run   # validate first
 python scripts/train_lora.py --config config.yaml
 ```
 
-Then generate base vs adapter outputs on prompts the model never trained on,
-save them as JSONL (`input`, `expected_keywords`, `base_output`,
-`adapter_output`), and score:
+Then generate base vs adapter outputs on the held-out validation prompts
+the model never trained on, and score them. Generation loads the base
+model once, attaches the adapter, and decodes greedily twice per prompt:
+adapter disabled (true base) and enabled, so the adapter is the only
+difference:
 
 ```bash
+python scripts/generate_comparison.py --config config.yaml
 python scripts/evaluate.py --input outputs/comparison.jsonl
 ```
+
+Training precision is selected from the GPU's CUDA compute capability:
+bf16 on Ampere and newer (>= 8.0), fp16 on older cards such as the
+Tesla T4 (7.5), which has no bf16 tensor cores.
 
 ## Honest GPU constraints
 
@@ -93,12 +100,39 @@ usefulness, which is on the roadmap.
 
 ## Results
 
-Not yet run. No training results are claimed in this repo until a real run is
-scored on held-out prompts. Template to fill after the first run:
+### Run 1: 22 Dec 2026, sample-data pipeline proof
+
+First real run, on a free Google Colab Tesla T4. This was a proof that
+the pipeline runs end to end on real hardware, **not a quality claim**:
+24 hand-written sample rows is far too little data to produce a good
+model, and no base vs adapter generation score is claimed from it.
+
+| Item | Value |
+|---|---|
+| Date | 22 Dec 2026 |
+| Hardware | Tesla T4, free Google Colab |
+| Base model | Qwen/Qwen2.5-1.5B-Instruct, 4-bit NF4 |
+| Adapter | LoRA r=16, alpha=32 |
+| Data | 24 sample rows, split 20 train / 4 validation |
+| Training | 3 epochs, 6 optimiser steps, 42 seconds |
+| Train loss | 3.004 |
+| Eval loss by epoch | 3.302, then 3.067, then 2.968 |
+| Adapter artefact | Ephemeral Colab disk, not saved or published |
+
+Eval loss fell each epoch, which shows the adapter was learning the
+sample format. With 20 training examples that is all it shows. The run
+also caught a real bug: training precision was hard-coded to bf16,
+which the T4 (compute capability 7.5) does not support. Precision is
+now selected by compute capability, bf16 at >= 8.0 and fp16 below,
+in both training and generation.
+
+Next run needs a real dataset first: hundreds of quality examples
+minimum, then base vs adapter generation on held-out prompts scored
+with `scripts/evaluate.py`, reported in this table format:
 
 | Run | Date | Base model | Train examples | Base score | Adapter score | Adapter wins |
 |---|---|---|---|---|---|---|
-| 1 | TBD | Qwen2.5-1.5B-Instruct | TBD | TBD | TBD | TBD |
+| 2 | TBD | Qwen2.5-1.5B-Instruct | TBD | TBD | TBD | TBD |
 
 ## Retargeting to another task
 
@@ -116,6 +150,7 @@ config.yaml                  model + LoRA + training settings
 examples/qa_cases.jsonl      24 hand-written sample examples (sample data)
 scripts/prepare_data.py      clean, dedupe, split (stdlib)
 scripts/train_lora.py        LoRA training (transformers/peft/trl, GPU)
+scripts/generate_comparison.py  base vs adapter generation (GPU)
 scripts/evaluate.py          base vs adapter scoring (stdlib)
 notebooks/finetune_colab.ipynb
 tests/                       unittest for data prep and eval scoring
