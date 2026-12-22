@@ -26,6 +26,17 @@ def load_config(path):
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
+def precision_for_capability(major, minor=0):
+    """Pick training precision from CUDA compute capability.
+
+    bf16 needs Ampere or newer (compute capability >= 8.0). Older GPUs
+    such as the Tesla T4 (7.5, Turing) have no bf16 tensor cores, so
+    hard-coding bf16 there is wrong: use fp16 instead. Found the hard
+    way on a real free-Colab T4 run, 22 Dec 2026.
+    Returns "bf16" or "fp16".
+    """
+    return "bf16" if (major, minor) >= (8, 0) else "fp16"
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default="config.yaml")
@@ -57,13 +68,20 @@ def main(argv=None):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     from trl import SFTConfig, SFTTrainer
 
+    major, minor = torch.cuda.get_device_capability(0)
+    precision = precision_for_capability(major, minor)
+    use_bf16 = precision == "bf16"
+    compute_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    print(f"GPU        : {torch.cuda.get_device_name(0)} "
+          f"(compute capability {major}.{minor}) -> {precision}")
     tok = AutoTokenizer.from_pretrained(cfg["base_model"])
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                               bnb_4bit_compute_dtype=torch.bfloat16)
+                               bnb_4bit_compute_dtype=compute_dtype)
     model = AutoModelForCausalLM.from_pretrained(
-        cfg["base_model"], quantization_config=quant, device_map="auto")
+        cfg["base_model"], quantization_config=quant, device_map="auto",
+        torch_dtype=compute_dtype)
     model.config.use_cache = False
     data = load_dataset("json", data_files={"train": cfg["train_file"],
                                             "validation": cfg["val_file"]})
@@ -79,7 +97,8 @@ def main(argv=None):
         num_train_epochs=cfg.get("epochs", 3),
         learning_rate=cfg.get("learning_rate", 2e-4),
         logging_steps=5, save_strategy="epoch", eval_strategy="epoch",
-        bf16=True, report_to=[], dataset_text_field="text",
+        bf16=use_bf16, fp16=not use_bf16,
+        report_to=[], dataset_text_field="text",
         max_length=cfg.get("max_length", 1024))
     trainer = SFTTrainer(model=model, args=sft_cfg, train_dataset=data["train"],
                          eval_dataset=data["validation"], peft_config=peft_cfg,
@@ -88,8 +107,9 @@ def main(argv=None):
     trainer.save_model(cfg["output_dir"])
     tok.save_pretrained(cfg["output_dir"])
     print(f"Adapter saved to {cfg['output_dir']}")
-    print("Next: generate base vs adapter outputs on held-out prompts, "
-          "then score with scripts/evaluate.py. Do not ship on vibes.")
+    print("Next: python scripts/generate_comparison.py --config config.yaml")
+    print("then: python scripts/evaluate.py --input outputs/comparison.jsonl")
+    print("Do not ship on vibes.")
     return 0
 
 if __name__ == "__main__":

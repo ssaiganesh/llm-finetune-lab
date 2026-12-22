@@ -6,8 +6,9 @@ Input: JSONL, one row per prompt:
    "base_output": "...", "adapter_output": "..."}
 Scores each output: keyword coverage, format (numbered TC items),
 length sanity. Prints a comparison table; --json writes raw scores.
-No model is run here: generate outputs first (see train_lora.py --generate
-notes in README), then score them. That keeps eval honest and reproducible.
+No model is run here: generate outputs first with
+scripts/generate_comparison.py, then score them. That keeps eval honest
+and reproducible.
 """
 import argparse, json, re, sys
 
