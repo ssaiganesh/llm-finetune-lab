@@ -126,13 +126,58 @@ which the T4 (compute capability 7.5) does not support. Precision is
 now selected by compute capability, bf16 at >= 8.0 and fp16 below,
 in both training and generation.
 
-Next run needs a real dataset first: hundreds of quality examples
-minimum, then base vs adapter generation on held-out prompts scored
-with `scripts/evaluate.py`, reported in this table format:
+### Run 2: 22 Dec 2026, rerun end to end with generation
 
-| Run | Date | Base model | Train examples | Base score | Adapter score | Adapter wins |
-|---|---|---|---|---|---|---|
-| 2 | TBD | Qwen2.5-1.5B-Instruct | TBD | TBD | TBD | TBD |
+Same setup as Run 1, rerun after the precision fix. The fp16 fix
+worked with no patching: training ran clean on the T4. This time the
+full loop completed, including base vs adapter generation on all 4
+held-out prompts, scored with `scripts/evaluate.py`.
+
+| Item | Value |
+|---|---|
+| Date | 22 Dec 2026 |
+| Hardware | Tesla T4, free Google Colab |
+| Base model | Qwen/Qwen2.5-1.5B-Instruct, 4-bit NF4 |
+| Adapter | LoRA r=16, alpha=32 |
+| Data | 24 sample rows, split 20 train / 4 validation |
+| Train loss | 3.005 |
+| Eval loss by epoch | 3.303, then 3.068, then 2.968 |
+| Generation | 4/4 held-out prompts, base and adapter |
+
+Scores, base vs adapter (higher is better):
+
+| Metric | Base | Adapter |
+|---|---|---|
+| Keyword coverage | 0.312 | 0.250 |
+| Format | 0.650 | 0.650 |
+| Length | 0.747 | 0.899 |
+| **Total** | **0.496** | **0.487** |
+| Adapter wins | | 1 of 4 prompts |
+
+Honest interpretation: the pipeline works end to end, and the adapter
+did not beat the base model. 20 training rows is too small to beat a
+strong instruction-tuned base model, and that is exactly what the
+numbers show. Adapter outputs were shorter and closer to the target
+length (length score 0.899 vs 0.747), so it did learn something
+about the expected output shape, but keyword coverage dropped (0.250
+vs 0.312), meaning it tested fewer of the right things. Format was
+unchanged. Net: a small loss, 0.487 vs 0.496, winning 1 of 4 prompts.
+
+This is a negative result and it is reported as one. It says fix the
+data before touching hyperparameters: a 1.5B instruct model already
+writes reasonable test cases zero-shot, so 20 examples of format
+training mostly teach it to write less, not to test better.
+
+Next steps, in order:
+
+1. Larger dataset: 500+ quality examples from real (sanitised)
+   requirements, keeping the same held-out eval set so runs stay
+   comparable.
+2. Only then, more epochs and a learning-rate sweep, since tuning on
+   20 rows measures noise.
+3. Human review alongside automatic scoring: a tester rating which
+   output they would actually keep, because keyword coverage is a
+   proxy and missed whatever the adapter may have gained in focus.
 
 ## Retargeting to another task
 
